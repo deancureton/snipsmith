@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.11", "3.13"]
+        python: ["3.11", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -38,6 +38,15 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      # the release workflow points the formula at each tag; a diff here means
+      # the sha256 doesn't match the tarball the url names
+      - name: check formula sha256 matches its tarball
+        run: |
+          tag=$(sed -n 's|^  url ".*/tags/\(v[^"]*\)\.tar\.gz"$|\1|p' Formula/snipsmith.rb)
+          scripts/update-formula.sh "$tag"
+          git diff --exit-code Formula
+
       # brew only audits formulae inside a tap, so stage the file in a throwaway one
       - name: audit formula
         run: |

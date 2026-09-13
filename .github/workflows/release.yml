@@ -1,9 +1,10 @@
 name: release
 
 # tag a commit `vX.Y.Z` (matching __version__) and push it: this updates the
-# formula in the tap repo, then publishes a github release. needs a
+# formula in the tap repo and on main, then publishes a github release. needs a
 # TAP_GITHUB_TOKEN secret with contents write access to deancureton/homebrew-tap.
-# both steps are no-ops when already done, so a failed run can be re-run.
+# every step is a no-op when already done, so a failed run can be re-run. don't
+# move a published tag; the tarball sha256 would no longer match the formula.
 on:
   push:
     tags: ["v*"]
@@ -28,22 +29,45 @@ jobs:
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
           path: tap
 
+      - name: configure git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+
       - name: update tap formula
         run: |
           cp Formula/snipsmith.rb tap/Formula/snipsmith.rb
           scripts/update-formula.sh "$GITHUB_REF_NAME" tap/Formula/snipsmith.rb
           cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Formula/snipsmith.rb
           if git diff --cached --quiet; then
-            echo "formula already up to date"
+            echo "tap formula already up to date"
           else
             git commit -m "snipsmith ${GITHUB_REF_NAME#v}"
             git push
           fi
 
+      - name: update formula on main
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
+          scripts/update-formula.sh "$GITHUB_REF_NAME"
+          git add Formula/snipsmith.rb
+          if git diff --cached --quiet; then
+            echo "formula on main already up to date"
+          else
+            git commit -m "formula: snipsmith ${GITHUB_REF_NAME#v}"
+            git push origin main
+          fi
+
+      # `gh release view` looks releases up by tag, which misses drafts (what a
+      # release turns into when its tag is deleted), so list all releases instead
       - name: create github release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          if gh release list --json tagName --jq '.[].tagName' | grep -qx "$GITHUB_REF_NAME"; then
+            echo "release already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --generate-notes
+          fi
